@@ -1,25 +1,21 @@
 # TriConvert
 
-Open-source Android batch video converter, initially configured for older keypad phones that need a small 3GP video.
+Open-source, offline Android batch video converter for creating small 3GP files for older feature phones.
 
-## Features
-- Select multiple videos using Android's document picker.
-- Batch conversion queue (one video at a time to reduce memory pressure).
-- 3GP container, H.263 video, 176x144, 15 FPS, AAC mono audio.
-- Saves converted videos to `Movies/TriConvert`.
-- Offline conversion after installation.
+## Stage 2
+- Multi-select videos with Android Storage Access Framework.
+- Sequential batch queue to limit RAM use.
+- Two 3GP presets: Marcel A26i low-resolution and 320×240.
+- H.263 video, AAC mono audio.
+- Overall progress, cancel action, per-file success/failure count.
+- Exports to Movies/TriConvert on Android 10+.
+- Uses legacy MediaStore export path on Android 7–9.
 
-## Target
-- Minimum Android: 7.0 (API 24)
-- Tested build target: Android 10-compatible APIs
-- Intended test device: Tecno Spark 6 Go
+## Build
+Pushes to main build a debug APK using GitHub Actions. Download the `TriConvert-debug-apk` artifact from the workflow run.
 
-## Build APK
-Every push to `main`, or manual run from **Actions → Build TriConvert APK → Run workflow**, builds a debug APK.
-Download `TriConvert-debug-apk` from the workflow run's Artifacts section.
-
-## Important compatibility note
-H.263 and AAC support depends on the FFmpeg build. The exact 3GP profile required by a specific Marcel A26i firmware is not yet verified. Test with a short sample first. Some A26i firmware may require AMR-NB audio or a different frame size.
+## Device compatibility
+Build minimum is Android 7.0 (API 24); intended test phone is Tecno Spark 6 Go on Android 10. The Marcel A26i's exact playback profile is not confirmed: test a short sample first. If its player rejects AAC audio, a later preset can try AMR-NB after verifying that the bundled FFmpeg build contains an AMR-NB encoder.
 
 ## License
-App source: MIT. FFmpegX-Android and FFmpeg retain their own licenses; see their upstream project for details.
+Application source is MIT. FFmpeg and FFmpegX-Android retain their upstream licenses; see the dependency project for details.
