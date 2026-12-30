@@ -123,7 +123,8 @@ class MainActivity : ComponentActivity() {
                 android.R.layout.simple_spinner_dropdown_item,
                 listOf(
                     "Marcel A26i: 3GP / H.263 / 176×144 / 15 FPS / AAC",
-                    "Small 3GP: H.263 / 320×240 / 15 FPS / AAC"
+                    "Small 3GP: H.263 / 320×240 / 15 FPS / AAC",
+                    "Winmax MH31: 3GP / H.263 / 176×144 / 12 FPS / AAC mono"
                 )
             )
         }
@@ -229,12 +230,16 @@ class MainActivity : ComponentActivity() {
             } ?: false
             if (!copied) return false
 
-            val dimensions = if (presetIndex == 0) "176:144" else "320:240"
+            val mh31 = presetIndex == 2
+            val dimensions = if (presetIndex == 1) "320:240" else "176:144"
+            val fps = if (mh31) "12" else "15"
+            val videoBitrate = when (presetIndex) { 0 -> "96k"; 1 -> "180k"; else -> "64k" }
+            val audioBitrate = if (mh31) "24k" else "32k"
             val command = listOf(
                 "-y", "-i", input.absolutePath,
-                "-vf", "scale=$dimensions:force_original_aspect_ratio=decrease,pad=$dimensions:(ow-iw)/2:(oh-ih)/2,fps=15",
-                "-c:v", "h263", "-b:v", if (presetIndex == 0) "96k" else "180k",
-                "-r", "15", "-c:a", "aac", "-b:a", "32k", "-ar", "22050", "-ac", "1",
+                "-vf", "scale=$dimensions:force_original_aspect_ratio=decrease,pad=$dimensions:(ow-iw)/2:(oh-ih)/2,fps=$fps",
+                "-c:v", "h263", "-b:v", videoBitrate,
+                "-r", fps, "-c:a", "aac", "-b:a", audioBitrate, "-ar", "22050", "-ac", "1",
                 "-f", "3gp", output.absolutePath
             )
             val success = ffmpeg.execute(command)
