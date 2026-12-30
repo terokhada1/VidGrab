@@ -27,6 +27,7 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     private lateinit var ffmpeg: FFmpeg
     private lateinit var status: TextView
+    private lateinit var history: TextView
     private lateinit var selected: TextView
     private lateinit var progress: ProgressBar
     private lateinit var convertButton: Button
@@ -128,9 +129,19 @@ class MainActivity : ComponentActivity() {
             textSize = 14f
             setPadding(4, 16, 4, 4)
         }
+        val historyTitle = TextView(this).apply {
+            text = "Recent conversions"
+            textSize = 18f
+            setPadding(4, 20, 4, 4)
+        }
+        history = TextView(this).apply {
+            textSize = 13f
+            setPadding(4, 4, 4, 12)
+            text = loadHistory()
+        }
 
         listOf(title, subtitle, pick, selected, presetLabel, preset, details,
-            progress, convertButton, cancelButton, status).forEach { root.addView(it, match()) }
+            progress, convertButton, cancelButton, status, historyTitle, history).forEach { root.addView(it, match()) }
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
@@ -155,11 +166,14 @@ class MainActivity : ComponentActivity() {
                     status.text = "Converting ${index + 1}/${selectedUris.size}…"
                     val ok = withContext(Dispatchers.IO) { convertOne(uri, index, presetIndex) }
                     if (ok) done++ else failed++
+                    status.text = "Video ${index + 1}/${selectedUris.size}: ${if (ok) "Saved" else "Failed"}"
                     progress.progress = ((index + 1) * 100) / selectedUris.size
                 }
                 status.text = "Finished: $done converted, $failed failed. See Movies/TriConvert."
+                addHistory("Finished: $done converted, $failed failed")
             } catch (_: CancellationException) {
                 status.text = "Cancelled. Completed: $done, failed: $failed."
+                addHistory("Cancelled: $done completed, $failed failed")
             } finally {
                 busy = false
                 convertButton.isEnabled = videos.isNotEmpty()
@@ -197,6 +211,22 @@ class MainActivity : ComponentActivity() {
             input.delete()
             output.delete()
         }
+    }
+
+    private fun loadHistory(): String {
+        val entries = getSharedPreferences("triconvert_history", MODE_PRIVATE)
+            .getString("entries", "") ?: ""
+        return if (entries.isBlank()) "No conversions yet." else entries
+    }
+
+    private fun addHistory(message: String) {
+        val prefs = getSharedPreferences("triconvert_history", MODE_PRIVATE)
+        val old = prefs.getString("entries", "") ?: ""
+        val stamp = SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()).format(Date())
+        val updated = ("$stamp — $message\n" + old.lines().filter { it.isNotBlank() }
+            .take(9).joinToString("\n")).trim()
+        prefs.edit().putString("entries", updated).apply()
+        history.text = updated
     }
 
     private fun saveToMovies(file: File, index: Int): Boolean {
