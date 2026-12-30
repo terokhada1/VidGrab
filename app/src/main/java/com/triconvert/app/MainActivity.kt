@@ -9,10 +9,11 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.mzgs.ffmpegx.FFmpeg
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -20,7 +21,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : Activity() {\n    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var ffmpeg: FFmpeg
     private lateinit var status: TextView
     private lateinit var selected: TextView
@@ -115,7 +116,7 @@ class MainActivity : AppCompatActivity() {
         if (busy || videos.isEmpty()) return
         busy = true
         convertButton.isEnabled = false
-        lifecycleScope.launch {
+        appScope.launch {
             var done = 0
             var failed = 0
             videos.toList().forEachIndexed { index, uri ->
@@ -129,7 +130,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun convertOne(uri: Uri, index: Int): Boolean {
+    private suspend fun convertOne(uri: Uri, index: Int): Boolean {
         val input = File(cacheDir, "input_${System.currentTimeMillis()}_$index")
         val output = File(cacheDir, "output_${System.currentTimeMillis()}_$index.3gp")
         return try {
