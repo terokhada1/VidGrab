@@ -16,6 +16,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
 import com.mzgs.ffmpegx.FFmpeg
+import com.mzgs.ffmpegx.FFmpegHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -143,7 +144,7 @@ class MainActivity : ComponentActivity() {
             setPadding(4, 4, 4, 8)
         }
         val details = TextView(this).apply {
-            text = "Files are processed one by one. Original filename is preserved; extension becomes .3gp."
+            text = "Lightweight sequential batch conversion. Original filename is preserved; output extension is .3gp or .mp4."
             textSize = 13f
             setPadding(4, 8, 4, 12)
         }
@@ -201,7 +202,7 @@ class MainActivity : ComponentActivity() {
             try {
                 selectedUris.forEachIndexed { index, uri ->
                     status.text = "Converting ${index + 1}/${selectedUris.size}…"
-                    val ok = withContext(Dispatchers.IO) { convertOne(uri, index, presetIndex) }
+                    val ok = withContext(Dispatchers.IO) { convertOne(uri, index, presetIndex, selectedUris.size) }
                     if (ok) done++ else failed++
                     status.text = "Video ${index + 1}/${selectedUris.size}: ${if (ok) "Saved" else "Failed"}"
                     progress.progress = ((index + 1) * 100) / selectedUris.size
@@ -220,7 +221,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun convertOne(uri: Uri, index: Int, presetIndex: Int): Boolean {
+    private suspend fun convertOne(uri: Uri, index: Int, presetIndex: Int, total: Int): Boolean {
         val input = File(cacheDir, "input_${System.currentTimeMillis()}_$index")
         val output = File(cacheDir, "output_${System.currentTimeMillis()}_$index.3gp")
         val mh31 = presetIndex == 2
@@ -252,7 +253,27 @@ class MainActivity : ComponentActivity() {
                 "-r", fps, "-c:a", "aac", "-b:a", audioBitrate, "-ar", "22050", "-ac", "1",
                 "-f", "3gp", outputFile.absolutePath
             )
-            val success = ffmpeg.execute(command)
+            val success = ffmpeg.execute(command, object : FFmpegHelper.FFmpegCallback {
+                override fun onStart() {
+                    runOnUiThread { status.text = "Converting ${index + 1}/$total — 0%" }
+                }
+
+                override fun onProgress(progressValue: Float, time: Long) {
+                    val fileProgress = progressValue.coerceIn(0f, 1f)
+                    val overall = ((((index + fileProgress) / total) * 100).toInt()).coerceIn(0, 100)
+                    runOnUiThread {
+                        progress.progress = overall
+                        status.text = "Converting ${index + 1}/$total — ${(fileProgress * 100).toInt()}% (Total $overall%)"
+                    }
+                }
+
+                override fun onOutput(line: String) { }
+                override fun onSuccess(output: String?) { }
+                override fun onFailure(error: String) {
+                    runOnUiThread { status.text = "Video ${index + 1}/$total failed: $error" }
+                }
+                override fun onFinish() { }
+            })
             if (success && outputFile.exists() && outputFile.length() > 0) saveOutput(uri, outputFile, if (mh31) "mp4" else "3gp") else false
         } catch (cancelled: CancellationException) {
             throw cancelled
