@@ -223,6 +223,8 @@ class MainActivity : ComponentActivity() {
     private suspend fun convertOne(uri: Uri, index: Int, presetIndex: Int): Boolean {
         val input = File(cacheDir, "input_${System.currentTimeMillis()}_$index")
         val output = File(cacheDir, "output_${System.currentTimeMillis()}_$index.3gp")
+        val mh31 = presetIndex == 2
+        val outputFile = if (mh31) File(cacheDir, "output_${System.currentTimeMillis()}_$index.mp4") else output
         return try {
             val copied = contentResolver.openInputStream(uri)?.use { source ->
                 input.outputStream().use { target -> source.copyTo(target) }
@@ -230,12 +232,10 @@ class MainActivity : ComponentActivity() {
             } ?: false
             if (!copied) return false
 
-            val mh31 = presetIndex == 2
             val dimensions = if (presetIndex == 0) "176:144" else "320:240"
             val fps = "15"
             val videoBitrate = if (presetIndex == 0) "96k" else "180k"
             val audioBitrate = "32k"
-            val outputFile = if (mh31) File(cacheDir, "output_${System.currentTimeMillis()}_$index.mp4") else output
             val videoFilter = if (mh31) {
                 "scale=320:240:force_original_aspect_ratio=increase,crop=320:240,fps=15"
             } else {
