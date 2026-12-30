@@ -7,6 +7,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.*
@@ -33,6 +35,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var convertButton: Button
     private lateinit var cancelButton: Button
     private lateinit var preset: Spinner
+    private lateinit var folderStatus: TextView
+    private var outputFolderUri: Uri? = null
     private val videos = mutableListOf<Uri>()
     private var conversionJob: Job? = null
     private var busy = false
@@ -49,9 +53,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val folderPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val uri = result.data?.data ?: return@registerForActivityResult
+            val flags = result.data?.flags ?: 0
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri, flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                )
+            } catch (_: Exception) { }
+            outputFolderUri = uri
+            getSharedPreferences("triconvert_settings", MODE_PRIVATE).edit()
+                .putString("output_folder", uri.toString()).apply()
+            folderStatus.text = "Output folder selected"
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ffmpeg = FFmpeg.initialize(this)
+        outputFolderUri = getSharedPreferences("triconvert_settings", MODE_PRIVATE)
+            .getString("output_folder", null)?.let { Uri.parse(it) }
         buildUi()
     }
 
@@ -105,10 +127,24 @@ class MainActivity : ComponentActivity() {
                 )
             )
         }
-        val details = TextView(this).apply {
-            text = "Files are processed one by one. Output: Movies/TriConvert"
+        val chooseFolder = Button(this).apply {
+            text = "Choose output folder"
+            setOnClickListener {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                }
+                folderPicker.launch(intent)
+            }
+        }
+        folderStatus = TextView(this).apply {
+            text = if (outputFolderUri == null) "Output folder: Movies/TriConvert (default)" else "Output folder: Selected"
             textSize = 13f
-            setPadding(4, 12, 4, 12)
+            setPadding(4, 4, 4, 8)
+        }
+        val details = TextView(this).apply {
+            text = "Files are processed one by one. Original filename is preserved; extension becomes .3gp."
+            textSize = 13f
+            setPadding(4, 8, 4, 12)
         }
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
@@ -140,7 +176,7 @@ class MainActivity : ComponentActivity() {
             text = loadHistory()
         }
 
-        listOf(title, subtitle, pick, selected, presetLabel, preset, details,
+        listOf(title, subtitle, pick, selected, presetLabel, preset, chooseFolder, folderStatus, details,
             progress, convertButton, cancelButton, status, historyTitle, history).forEach { root.addView(it, match()) }
         setContentView(ScrollView(this).apply { addView(root) })
     }
@@ -202,7 +238,7 @@ class MainActivity : ComponentActivity() {
                 "-f", "3gp", output.absolutePath
             )
             val success = ffmpeg.execute(command)
-            if (success && output.exists() && output.length() > 0) saveToMovies(output, index) else false
+            if (success && output.exists() && output.length() > 0) saveOutput(uri, output) else false
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -229,10 +265,42 @@ class MainActivity : ComponentActivity() {
         history.text = updated
     }
 
-    private fun saveToMovies(file: File, index: Int): Boolean {
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+    private fun sourceBaseName(uri: Uri): String {
+        var name = "video"
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (column >= 0) name = cursor.getString(column) ?: name
+            }
+        }
+        val dot = name.lastIndexOf('.')
+        return if (dot > 0) name.substring(0, dot) else name
+    }
+
+    private fun saveOutput(sourceUri: Uri, file: File): Boolean {
+        val name = "${sourceBaseName(sourceUri)}.3gp"
+        val folder = outputFolderUri
+        return if (folder != null) saveToPickedFolder(folder, file, name) else saveToMovies(file, name)
+    }
+
+    private fun saveToPickedFolder(folder: Uri, file: File, name: String): Boolean {
+        return try {
+            val documentId = DocumentsContract.getTreeDocumentId(folder)
+            val parent = DocumentsContract.buildDocumentUriUsingTree(folder, documentId)
+            val outputUri = DocumentsContract.createDocument(contentResolver, parent, "video/3gpp", name)
+                ?: return false
+            contentResolver.openOutputStream(outputUri)?.use { target ->
+                file.inputStream().use { it.copyTo(target) }
+            } ?: throw IllegalStateException("Cannot open output file")
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun saveToMovies(file: File, name: String): Boolean {
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "TriConvert_${stamp}_${index + 1}.3gp")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "video/3gpp")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/TriConvert")
