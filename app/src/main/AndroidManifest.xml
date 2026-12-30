@@ -3,6 +3,7 @@
         android:allowBackup="true"
         android:label="TriConvert"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:extractNativeLibs="true"
         android:usesCleartextTraffic="false">
         <activity
             android:name=".MainActivity"
