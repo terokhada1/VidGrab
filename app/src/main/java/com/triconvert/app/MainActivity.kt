@@ -1,17 +1,22 @@
 package com.triconvert.app
 
-import androidx.activity.ComponentActivity
+import android.app.Activity
+import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.*
+import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
 import com.mzgs.ffmpegx.FFmpeg
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -23,21 +28,23 @@ class MainActivity : ComponentActivity() {
     private lateinit var ffmpeg: FFmpeg
     private lateinit var status: TextView
     private lateinit var selected: TextView
+    private lateinit var progress: ProgressBar
     private lateinit var convertButton: Button
+    private lateinit var cancelButton: Button
+    private lateinit var preset: Spinner
     private val videos = mutableListOf<Uri>()
+    private var conversionJob: Job? = null
     private var busy = false
 
     private val picker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            val data = result.data
-            if (data != null) {
-                videos.clear()
-                data.clipData?.let { clip ->
-                    for (i in 0 until clip.itemCount) videos.add(clip.getItemAt(i).uri)
-                } ?: data.data?.let { videos.add(it) }
-                selected.text = "Selected: ${videos.size} video(s)"
-                convertButton.isEnabled = videos.isNotEmpty() && !busy
-            }
+            val data = result.data ?: return@registerForActivityResult
+            videos.clear()
+            data.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) videos.add(clip.getItemAt(i).uri)
+            } ?: data.data?.let { videos.add(it) }
+            selected.text = "Selected: ${videos.size} video(s)"
+            convertButton.isEnabled = videos.isNotEmpty() && !busy
         }
     }
 
@@ -60,10 +67,10 @@ class MainActivity : ComponentActivity() {
             gravity = Gravity.CENTER
         }
         val subtitle = TextView(this).apply {
-            text = "Open-source batch video converter"
+            text = "Offline batch video converter"
             textSize = 14f
             gravity = Gravity.CENTER
-            setPadding(0, 4, 0, 22)
+            setPadding(0, 4, 0, 20)
         }
         val pick = Button(this).apply {
             text = "Select multiple videos"
@@ -72,6 +79,7 @@ class MainActivity : ComponentActivity() {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "video/*"
                     putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 picker.launch(intent)
             }
@@ -79,31 +87,51 @@ class MainActivity : ComponentActivity() {
         selected = TextView(this).apply {
             text = "No videos selected"
             textSize = 16f
-            setPadding(4, 18, 4, 18)
+            setPadding(4, 16, 4, 12)
         }
-        val info = TextView(this).apply {
-            text = "Output preset: 3GP • H.263 • 176×144 • 15 FPS\nAudio: AAC • Saved to Movies/TriConvert"
+        val presetLabel = TextView(this).apply {
+            text = "Output preset"
             textSize = 14f
-            setPadding(4, 8, 4, 18)
+            setPadding(4, 8, 4, 4)
+        }
+        preset = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf(
+                    "Marcel A26i: 3GP / H.263 / 176×144 / 15 FPS / AAC",
+                    "Small 3GP: H.263 / 320×240 / 15 FPS / AAC"
+                )
+            )
+        }
+        val details = TextView(this).apply {
+            text = "Files are processed one by one. Output: Movies/TriConvert"
+            textSize = 13f
+            setPadding(4, 12, 4, 12)
+        }
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
         }
         convertButton = Button(this).apply {
             text = "Convert all"
             isEnabled = false
             setOnClickListener { convertAll() }
         }
+        cancelButton = Button(this).apply {
+            text = "Cancel"
+            isEnabled = false
+            setOnClickListener { conversionJob?.cancel() }
+        }
         status = TextView(this).apply {
             text = "Ready"
             textSize = 14f
-            setPadding(4, 20, 4, 4)
+            setPadding(4, 16, 4, 4)
         }
-        root.addView(title, match())
-        root.addView(subtitle, match())
-        root.addView(pick, match())
-        root.addView(selected, match())
-        root.addView(info, match())
-        root.addView(convertButton, match())
-        root.addView(status, match())
-        setContentView(root)
+
+        listOf(title, subtitle, pick, selected, presetLabel, preset, details,
+            progress, convertButton, cancelButton, status).forEach { root.addView(it, match()) }
+        setContentView(ScrollView(this).apply { addView(root) })
     }
 
     private fun match() = LinearLayout.LayoutParams(
@@ -114,39 +142,55 @@ class MainActivity : ComponentActivity() {
         if (busy || videos.isEmpty()) return
         busy = true
         convertButton.isEnabled = false
-        lifecycleScope.launch {
+        cancelButton.isEnabled = true
+        progress.progress = 0
+        val selectedUris = videos.toList()
+        val presetIndex = preset.selectedItemPosition
+
+        conversionJob = lifecycleScope.launch {
             var done = 0
             var failed = 0
-            videos.toList().forEachIndexed { index, uri ->
-                status.text = "Converting ${index + 1}/${videos.size}…"
-                val ok = withContext(Dispatchers.IO) { convertOne(uri, index) }
-                if (ok) done++ else failed++
+            try {
+                selectedUris.forEachIndexed { index, uri ->
+                    status.text = "Converting ${index + 1}/${selectedUris.size}…"
+                    val ok = withContext(Dispatchers.IO) { convertOne(uri, index, presetIndex) }
+                    if (ok) done++ else failed++
+                    progress.progress = ((index + 1) * 100) / selectedUris.size
+                }
+                status.text = "Finished: $done converted, $failed failed. See Movies/TriConvert."
+            } catch (_: CancellationException) {
+                status.text = "Cancelled. Completed: $done, failed: $failed."
+            } finally {
+                busy = false
+                convertButton.isEnabled = videos.isNotEmpty()
+                cancelButton.isEnabled = false
+                conversionJob = null
             }
-            status.text = "Finished: $done converted, $failed failed. Check Movies/TriConvert."
-            busy = false
-            convertButton.isEnabled = videos.isNotEmpty()
         }
     }
 
-    private suspend fun convertOne(uri: Uri, index: Int): Boolean {
+    private suspend fun convertOne(uri: Uri, index: Int, presetIndex: Int): Boolean {
         val input = File(cacheDir, "input_${System.currentTimeMillis()}_$index")
         val output = File(cacheDir, "output_${System.currentTimeMillis()}_$index.3gp")
         return try {
-            contentResolver.openInputStream(uri)?.use { source ->
+            val copied = contentResolver.openInputStream(uri)?.use { source ->
                 input.outputStream().use { target -> source.copyTo(target) }
-            } ?: return false
+                true
+            } ?: false
+            if (!copied) return false
 
+            val dimensions = if (presetIndex == 0) "176:144" else "320:240"
             val command = listOf(
                 "-y", "-i", input.absolutePath,
-                "-vf", "scale=176:144:force_original_aspect_ratio=decrease,pad=176:144:(ow-iw)/2:(oh-ih)/2,fps=15",
-                "-c:v", "h263", "-b:v", "128k", "-r", "15",
-                "-c:a", "aac", "-b:a", "48k", "-ar", "22050", "-ac", "1",
+                "-vf", "scale=$dimensions:force_original_aspect_ratio=decrease,pad=$dimensions:(ow-iw)/2:(oh-ih)/2,fps=15",
+                "-c:v", "h263", "-b:v", if (presetIndex == 0) "96k" else "180k",
+                "-r", "15", "-c:a", "aac", "-b:a", "32k", "-ar", "22050", "-ac", "1",
                 "-f", "3gp", output.absolutePath
             )
             val success = ffmpeg.execute(command)
-            if (success && output.exists() && output.length() > 0) {
-                saveToMovies(output, index)
-            } else false
+            if (success && output.exists() && output.length() > 0) saveToMovies(output, index) else false
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             false
         } finally {
@@ -156,20 +200,32 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun saveToMovies(file: File, index: Int): Boolean {
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val values = android.content.ContentValues().apply {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "TriConvert_${stamp}_${index + 1}.3gp")
             put(MediaStore.MediaColumns.MIME_TYPE, "video/3gpp")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/TriConvert")
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/TriConvert")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
         }
-        val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        } else {
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        }
         val uri = contentResolver.insert(collection, values) ?: return false
         return try {
-            contentResolver.openOutputStream(uri)?.use { target -> file.inputStream().use { it.copyTo(target) } }
-            values.clear()
-            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            contentResolver.update(uri, values, null, null)
+            val copied = contentResolver.openOutputStream(uri)?.use { target ->
+                file.inputStream().use { it.copyTo(target) }
+                true
+            } ?: false
+            if (!copied) throw IllegalStateException("Could not export output")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                contentResolver.update(uri, values, null, null)
+            }
             true
         } catch (_: Exception) {
             contentResolver.delete(uri, null, null)
