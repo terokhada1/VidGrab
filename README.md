@@ -2,6 +2,11 @@
 
 Open-source, offline Android batch video converter for creating small 3GP files for older feature phones.
 
+## Stage 3
+- Persistent recent-conversion history (last 10 batch results).
+- Per-video Saved/Failed status while the queue runs.
+- Kotlin 2.2.10 aligned with the FFmpegX dependency metadata.
+
 ## Stage 2
 - Multi-select videos with Android Storage Access Framework.
 - Sequential batch queue to limit RAM use.
