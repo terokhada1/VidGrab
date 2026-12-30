@@ -253,7 +253,7 @@ class MainActivity : ComponentActivity() {
                 "-f", "3gp", outputFile.absolutePath
             )
             val success = ffmpeg.execute(command)
-            if (success && output.exists() && output.length() > 0) saveOutput(uri, output) else false
+            if (success && outputFile.exists() && outputFile.length() > 0) saveOutput(uri, outputFile, if (mh31) "mp4" else "3gp") else false
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -261,6 +261,7 @@ class MainActivity : ComponentActivity() {
         } finally {
             input.delete()
             output.delete()
+            if (outputFile != output) outputFile.delete()
         }
     }
 
@@ -292,17 +293,18 @@ class MainActivity : ComponentActivity() {
         return if (dot > 0) name.substring(0, dot) else name
     }
 
-    private fun saveOutput(sourceUri: Uri, file: File): Boolean {
-        val name = "${sourceBaseName(sourceUri)}.3gp"
+    private fun saveOutput(sourceUri: Uri, file: File, extension: String): Boolean {
+        val name = "${sourceBaseName(sourceUri)}.$extension"
+        val mime = if (extension == "mp4") "video/mp4" else "video/3gpp"
         val folder = outputFolderUri
-        return if (folder != null) saveToPickedFolder(folder, file, name) else saveToMovies(file, name)
+        return if (folder != null) saveToPickedFolder(folder, file, name, mime) else saveToMovies(file, name, mime)
     }
 
-    private fun saveToPickedFolder(folder: Uri, file: File, name: String): Boolean {
+    private fun saveToPickedFolder(folder: Uri, file: File, name: String, mime: String): Boolean {
         return try {
             val documentId = DocumentsContract.getTreeDocumentId(folder)
             val parent = DocumentsContract.buildDocumentUriUsingTree(folder, documentId)
-            val outputUri = DocumentsContract.createDocument(contentResolver, parent, "video/3gpp", name)
+            val outputUri = DocumentsContract.createDocument(contentResolver, parent, mime, name)
                 ?: return false
             contentResolver.openOutputStream(outputUri)?.use { target ->
                 file.inputStream().use { it.copyTo(target) }
@@ -313,10 +315,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun saveToMovies(file: File, name: String): Boolean {
+    private fun saveToMovies(file: File, name: String, mime: String): Boolean {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, "video/3gpp")
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/TriConvert")
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
