@@ -124,7 +124,7 @@ class MainActivity : ComponentActivity() {
                 listOf(
                     "Marcel A26i: 3GP / H.263 / 176×144 / 15 FPS / AAC",
                     "Small 3GP: H.263 / 320×240 / 15 FPS / AAC",
-                    "Winmax MH31: 3GP / H.263 / 176×144 / 12 FPS / AAC mono"
+                    "Winmax MH31: MP4 / MPEG-4 / 320×240 / 15 FPS / AAC mono (Crop)"
                 )
             )
         }
@@ -231,16 +231,26 @@ class MainActivity : ComponentActivity() {
             if (!copied) return false
 
             val mh31 = presetIndex == 2
-            val dimensions = if (presetIndex == 1) "320:240" else "176:144"
-            val fps = if (mh31) "12" else "15"
-            val videoBitrate = when (presetIndex) { 0 -> "96k"; 1 -> "180k"; else -> "64k" }
-            val audioBitrate = if (mh31) "24k" else "32k"
-            val command = listOf(
+            val dimensions = if (presetIndex == 0) "176:144" else "320:240"
+            val fps = "15"
+            val videoBitrate = if (presetIndex == 0) "96k" else "180k"
+            val audioBitrate = "32k"
+            val outputFile = if (mh31) File(cacheDir, "output_${System.currentTimeMillis()}_$index.mp4") else output
+            val videoFilter = if (mh31) {
+                "scale=320:240:force_original_aspect_ratio=increase,crop=320:240,fps=15"
+            } else {
+                "scale=$dimensions:force_original_aspect_ratio=decrease,pad=$dimensions:(ow-iw)/2:(oh-ih)/2,fps=15"
+            }
+            val command = if (mh31) listOf(
+                "-y", "-i", input.absolutePath, "-vf", videoFilter,
+                "-c:v", "mpeg4", "-b:v", videoBitrate, "-r", fps, "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", audioBitrate, "-ar", "22050", "-ac", "1",
+                "-movflags", "+faststart", "-f", "mp4", outputFile.absolutePath
+            ) else listOf(
                 "-y", "-i", input.absolutePath,
-                "-vf", "scale=$dimensions:force_original_aspect_ratio=decrease,pad=$dimensions:(ow-iw)/2:(oh-ih)/2,fps=$fps",
-                "-c:v", "h263", "-b:v", videoBitrate,
+                "-vf", videoFilter, "-c:v", "h263", "-b:v", videoBitrate,
                 "-r", fps, "-c:a", "aac", "-b:a", audioBitrate, "-ar", "22050", "-ac", "1",
-                "-f", "3gp", output.absolutePath
+                "-f", "3gp", outputFile.absolutePath
             )
             val success = ffmpeg.execute(command)
             if (success && output.exists() && output.length() > 0) saveOutput(uri, output) else false
