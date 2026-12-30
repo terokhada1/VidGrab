@@ -1,6 +1,6 @@
 package com.triconvert.app
 
-import android.app.Activity
+import androidx.activity.ComponentActivity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -11,9 +11,7 @@ import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
 import com.mzgs.ffmpegx.FFmpeg
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -21,7 +19,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class MainActivity : Activity() {\n    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+class MainActivity : ComponentActivity() {
     private lateinit var ffmpeg: FFmpeg
     private lateinit var status: TextView
     private lateinit var selected: TextView
@@ -116,7 +114,7 @@ class MainActivity : Activity() {\n    private val appScope = CoroutineScope(Sup
         if (busy || videos.isEmpty()) return
         busy = true
         convertButton.isEnabled = false
-        appScope.launch {
+        lifecycleScope.launch {
             var done = 0
             var failed = 0
             videos.toList().forEachIndexed { index, uri ->
